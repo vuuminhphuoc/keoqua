@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kéo Qua · Kiểm tra mạng</title>
+<style>
+  body{font:15px/1.5 system-ui,-apple-system,sans-serif;background:#0d0f1a;color:#eef;margin:0;padding:20px}
+  h1{font-size:20px;margin:0 0 6px}
+  p{color:#aab;margin:0 0 14px}
+  button{font:inherit;padding:10px 18px;border-radius:12px;border:0;background:#6a5cff;color:#fff}
+  table{width:100%;border-collapse:collapse;margin-top:16px;font-size:14px}
+  td{padding:6px 4px;border-bottom:1px solid #223;vertical-align:top}
+  .ok{color:#6f6}.bad{color:#f77}.wait{color:#aab}
+  pre{white-space:pre-wrap;font-size:12px;color:#99a}
+</style>
+</head>
+<body>
+<h1>Kiểm tra mạng cho Kéo Qua</h1>
+<p>Trang này thử từng máy chủ chuyển tiếp (TURN) và cho biết máy này đi ra mạng kiểu gì. Bấm nút, đợi khoảng 10 giây.</p>
+<button id="go">Bắt đầu kiểm tra</button>
+<table id="out"></table>
+<pre id="log"></pre>
+<script>
+const TESTS = [
+  { name: 'Máy này (STUN)', policy: 'all', servers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] },
+  { name: 'PeerJS TURN (UDP 3478)', policy: 'relay', servers: [{ urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }] },
+  { name: 'PeerJS TURN (TCP 3478)', policy: 'relay', servers: [{ urls: ['turn:eu-0.turn.peerjs.com:3478?transport=tcp', 'turn:us-0.turn.peerjs.com:3478?transport=tcp'], username: 'peerjs', credential: 'peerjsp' }] },
+  { name: 'OpenRelay (UDP 80)', policy: 'relay', servers: [{ urls: ['turn:openrelay.metered.ca:80'], username: 'openrelayproject', credential: 'openrelayproject' }] },
+  { name: 'OpenRelay (TCP 443)', policy: 'relay', servers: [{ urls: ['turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' }] },
+];
+const out = document.getElementById('out');
+const log = document.getElementById('log');
+
+function probe(t) {
+  return new Promise(resolve => {
+    const types = {};
+    let pc;
+    try { pc = new RTCPeerConnection({ iceServers: t.servers, iceTransportPolicy: t.policy }); }
+    catch (e) { return resolve({ err: e.message, types }); }
+    pc.createDataChannel('x');
+    pc.onicecandidate = e => {
+      if (!e.candidate || !e.candidate.candidate) return;
+      const c = e.candidate.candidate;
+      const typ = (c.match(/ typ (\w+)/) || [])[1] || '?';
+      const proto = (c.split(' ')[2] || '').toLowerCase();
+      types[typ + '/' + proto] = (types[typ + '/' + proto] || 0) + 1;
+      log.textContent += t.name + ': ' + c + '\n';
+    };
+    pc.onicecandidateerror = e => { log.textContent += t.name + ' lỗi ' + e.errorCode + ' ' + (e.url || '') + ' ' + (e.errorText || '') + '\n'; };
+    const done = () => { try { pc.close(); } catch (e) {} resolve({ types }); };
+    pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') done(); };
+    pc.createOffer().then(o => pc.setLocalDescription(o)).catch(e => resolve({ err: e.message, types }));
+    setTimeout(done, 10000);
+  });
+}
+
+document.getElementById('go').onclick = async () => {
+  out.innerHTML = ''; log.textContent = '';
+  const rows = TESTS.map(t => {
+    const tr = out.insertRow();
+    tr.insertCell().textContent = t.name;
+    const c = tr.insertCell(); c.className = 'wait'; c.textContent = 'đang thử…';
+    return c;
+  });
+  const res = await Promise.all(TESTS.map(probe));
+  res.forEach((r, i) => {
+    const t = TESTS[i], c = rows[i];
+    const keys = Object.keys(r.types);
+    if (r.err) { c.className = 'bad'; c.textContent = 'lỗi: ' + r.err; return; }
+    if (t.policy === 'relay') {
+      const ok = keys.some(k => k.startsWith('relay'));
+      c.className = ok ? 'ok' : 'bad';
+      c.textContent = ok ? 'dùng được' : 'không dùng được';
+    } else {
+      const srflx = keys.some(k => k.startsWith('srflx'));
+      c.className = srflx ? 'ok' : 'bad';
+      c.textContent = (srflx ? 'ra mạng được' : 'không thấy địa chỉ ngoài') + ' (' + keys.join(', ') + ')';
+    }
+  });
+  window.__diag = res;
+};
+</script>
+</body>
+</html>
