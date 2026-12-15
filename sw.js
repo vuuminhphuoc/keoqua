@@ -1,5 +1,5 @@
 // Kéo Qua · service worker: lưu ứng dụng để mở được khi mạng hoặc máy chủ trục trặc.
-const VERSION = 'keoqua-v8';
+const VERSION = 'keoqua-v9';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'mirrors.js', 'rtcdiag.js', 'icon.svg', 'manifest.webmanifest',
   'vendor/peerjs.min.js', 'vendor/qrcode.js', 'vendor/trystero-nostr.min.js',

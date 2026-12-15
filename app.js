@@ -159,7 +159,7 @@
     showDiag();
   }
   // Dòng chi tiết nhỏ dưới cùng màn hình chờ, để chụp gửi khi báo lỗi.
-  const APP_VER = 'v8';
+  const APP_VER = 'v9';
   function showDiag() {
     const el = $('#rtcDiag');
     if (!el || S.screen !== 'lobby') return;
@@ -360,7 +360,7 @@
       L.busy = true;
       while (alive && L.q.length && outbox) {
         let n = 0, size = 0;
-        const cap = lane === 'a' ? 2e5 : 1.2e6;
+        const cap = lane === 'a' ? 2e5 : 6e5;
         while (n < L.q.length && (n === 0 || size + L.q[n].length < cap)) size += L.q[n++].length;
         const batch = L.q.splice(0, n), s = lane + (++L.seq);   // tách khỏi hàng chờ trước khi gửi
         let ok = false;
