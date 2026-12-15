@@ -1,0 +1,9 @@
+{
+  "name": "keoqua",
+  "private": true,
+  "description": "Kéo Qua: kéo ảnh liền mạch giữa hai điện thoại. Tác giả: Phước.",
+  "license": "MIT",
+  "dependencies": {
+    "@netlify/blobs": "^10.0.0"
+  }
+}

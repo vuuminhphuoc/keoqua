@@ -38,6 +38,10 @@ Lấy cảm hứng từ hiệu ứng kéo ảnh qua lại giữa hai điện tho
 
 Safari và Chrome giấu địa chỉ của máy trong mạng nhà sau một tên `.local`. Nhiều modem không chuyển tên đó giữa các máy, nên hai máy cùng Wi‑Fi vẫn không nối thẳng được. Khi đó app hiện nút **Cho phép nối trong Wi‑Fi**: app xin quyền micro một lần rồi tắt ngay (không ghi âm), vì có quyền này trình duyệt mới dùng địa chỉ thật. Máy vào phòng tự gọi lại để thử nối.
 
+### Đường dự phòng qua máy chủ Kéo Qua
+
+Nếu hai máy đã thấy nhau mà vẫn không nối thẳng được (khoảng 7 giây sau khi thấy nhau), ứng dụng tự chuyển sang đường dự phòng: dữ liệu đi qua hàm `/api/relay` (`netlify/functions/relay.mjs`, lưu tạm bằng Netlify Blobs). Mỗi máy có một hộp thư; thư bị xoá ngay khi máy kia lấy, và hàm `relay-clean` xoá thư bỏ quên sau 10 phút. Không cần cài gì thêm. Đường này chậm hơn nối thẳng, nên khi kéo, ảnh bên máy kia sẽ trễ hơn một chút. Bản Vercel và GitHub Pages dùng hàm của bản Netlify.
+
 ### Máy chủ chuyển tiếp (TURN)
 
 Máy chủ TURN công cộng miễn phí (như OpenRelay) đã ngừng cho dùng tài khoản chung, nên ứng dụng lấy tài khoản TURN tạm thời từ hàm `/api/turn` (`netlify/functions/turn.mjs` và `api/turn.mjs`). Khoá bí mật nằm trong biến môi trường của Netlify/Vercel, không bao giờ gửi về trình duyệt. Bản GitHub Pages mượn hàm của bản Netlify hoặc Vercel.
@@ -92,6 +96,10 @@ Inspired by cross‑phone drag effects where you push a photo off one screen and
 ### Same Wi‑Fi but no connection
 
 Safari and Chrome hide a phone's local address behind a `.local` name, and many home routers don't pass those names between devices, so two phones on the same Wi‑Fi may still fail to connect. The app then shows an **Allow Wi‑Fi connection** button that asks for microphone permission once and stops the mic right away (nothing is recorded); with that permission the browser uses real local addresses. The joining phone redials automatically.
+
+### Fallback through the Kéo Qua server
+
+If the phones can see each other but still can't connect directly (about 7 seconds after they find each other), the app switches to a fallback: data goes through `/api/relay` (`netlify/functions/relay.mjs`, stored briefly in Netlify Blobs). Each phone has a mailbox; a message is deleted as soon as the other phone reads it, and `relay-clean` removes anything left behind after 10 minutes. Nothing to set up. It is slower than a direct connection, so dragging shows up on the other phone with a little delay. The Vercel and GitHub Pages mirrors use the Netlify endpoint.
 
 ### TURN relay
 

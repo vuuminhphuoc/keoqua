@@ -78,7 +78,7 @@
     const pill = $('#pill'), span = pill.querySelector('span');
     const ok = S.conn && S.conn.open;
     pill.classList.toggle('off', !ok);
-    span.textContent = !ok ? 'Mất kết nối' : S.layout ? `Máy kia ở ${SIDE_VI[S.layout.side]}` : 'Đã nối, chưa căn vị trí';
+    span.textContent = !ok ? 'Mất kết nối' : (S.layout ? `Máy kia ở ${SIDE_VI[S.layout.side]}` : 'Đã nối, chưa căn vị trí') + (S.conn.kind === 'relay' ? ' · qua máy chủ' : '');
   }
 
   // ───────────────────────── Kết nối (WebRTC, hai đường bắt tay dự phòng) ─────────────────────────
@@ -139,12 +139,13 @@
     room = null; roomT = null;
     S.conn = null; S.peer = null; S.layout = null; S.nb = null; S.redial = null;
     foundAt = 0;
+    stopRelayTimer(); relayT = null; relayNote = '';
     sig.peerjs = sig.nostr = 'wait';
   }
 
   function sigText() {
     const t = `PeerJS: ${SIG_VI[sig.peerjs]} · Nostr: ${SIG_VI[sig.nostr]}`;
-    return (sig.peerjs === 'ice' || sig.nostr === 'ice') && !turnSource ? t + '\nChưa có máy chủ chuyển tiếp riêng, nên hai máy khác mạng có thể không nối được. Thử cho hai máy dùng chung một Wi‑Fi.' : t;
+    return relayNote ? `${t}\nĐường dự phòng qua máy chủ: ${relayNote}` : t;
   }
   let lobbyBase = '';
   function lobbyWaiting(base) {
@@ -158,11 +159,11 @@
     showDiag();
   }
   // Dòng chi tiết nhỏ dưới cùng màn hình chờ, để chụp gửi khi báo lỗi.
-  const APP_VER = 'v6';
+  const APP_VER = 'v7';
   function showDiag() {
     const el = $('#rtcDiag');
     if (!el || S.screen !== 'lobby') return;
-    el.textContent = `Bản ${APP_VER} · micro ${lanOpen ? 'có' : 'chưa'} · TURN ${turnSource || 'không'}` + (window.__kqDiag ? '\n' + window.__kqDiag() : '');
+    el.textContent = `Bản ${APP_VER} · micro ${lanOpen ? 'có' : 'chưa'} · TURN ${turnSource || 'không'} · dự phòng ${relayNote || 'chưa dùng'}` + (window.__kqDiag ? '\n' + window.__kqDiag() : '');
   }
   window.addEventListener('keoqua-rtc', () => showDiag());
 
@@ -171,7 +172,8 @@
   function setSig(k, v) {
     if (sig[k] === v) return;
     sig[k] = v;
-    if (v === 'found' && !foundAt) { foundAt = Date.now(); setTimeout(lobbyWaiting, 10500); }
+    if (v === 'found' && !foundAt) { foundAt = Date.now(); setTimeout(lobbyWaiting, 10500); scheduleRelay(7000); }
+    if (v === 'ice') scheduleRelay(1000);
     lobbyWaiting();
   }
 
@@ -207,6 +209,7 @@
     lobbyWaiting();
     if (!S.isHost && S.redial) S.redial(true);
     startNostr(code);
+    scheduleRelay(8000);
   }
   $('#lanBtn').addEventListener('click', async () => {
     try { await grabMic(); }
@@ -299,6 +302,132 @@
     }
   }
 
+  // ── Đường dự phòng qua máy chủ Kéo Qua ──
+  // Khi hai máy thấy nhau mà mạng chặn nối thẳng (Wi‑Fi chặn máy với máy, 4G, máy tự chuyển giữa
+  // Wi‑Fi và 4G), dữ liệu đi qua hàm /api/relay trên Netlify: mỗi máy có một hộp thư, máy kia gửi
+  // vào, máy này lấy ra rồi thư bị xoá. Chậm hơn nối thẳng nhưng không cần cài gì thêm.
+  const RELAY = /\.netlify\.app$/.test(location.hostname) ? location.origin + '/api/relay' : 'https://keoqua.netlify.app/api/relay';
+  const rid = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
+  const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+  const unb64 = s => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; };
+  let relayT = null, relayTimer = null, relayDue = 0, relayNote = '';
+  function setRelayNote(t) { if (relayNote !== t) { relayNote = t; lobbyWaiting(); } }
+  function scheduleRelay(ms) {
+    if (relayT || S.conn || !S.code) return;
+    const due = Date.now() + ms;
+    if (relayDue && relayDue <= due) return;
+    clearTimeout(relayTimer); relayDue = due;
+    const code = S.code;
+    relayTimer = setTimeout(() => { relayDue = 0; if (S.code === code && !S.conn && !relayT && S.screen === 'lobby') startRelay(code); }, ms);
+  }
+  function stopRelayTimer() { clearTimeout(relayTimer); relayDue = 0; }
+
+  function startRelay(code) {
+    const me = rid(), started = Date.now(), seen = new Set();
+    let inbox = `${code}-${S.isHost ? 'host' : me}`, outbox = S.isHost ? null : `${code}-host`;
+    let seq = 0, q = [], qBytes = 0, sending = false, alive = true, peerTok = null;
+    let lastRx = Date.now(), lastTx = 0, busyUntil = 0, fails = 0;
+    const T = {
+      kind: 'relay', isOpen: false,
+      get open() { return T.isOpen && alive; },
+      send: x => push(typeof x === 'string' ? 'S' + x : 'B' + b64(x instanceof ArrayBuffer ? x : x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength))),
+      backlog: () => qBytes,
+      close: () => {
+        if (!alive) return;
+        alive = false; T.isOpen = false; clearInterval(timer);
+        if (outbox && peerTok) { try { navigator.sendBeacon(`${RELAY}?box=${outbox}&from=${me}&s=${++seq}`, JSON.stringify(['Cbye'])); } catch (_) {} }
+        if (relayT === T) relayT = null;
+      },
+    };
+    relayT = T; cands.push(T);
+    setRelayNote('đang thử');
+    const lost = () => { if (!alive) return; T.close(); onTransportClose(T); };
+    function push(e) {
+      if (!alive) return;
+      // Chỉ cần vị trí kéo mới nhất; bỏ các vị trí cũ chưa gửi đi.
+      if (e.startsWith('S{"t":"pos"')) for (let i = q.length - 1; i >= 0; i--) if (q[i].startsWith('S{"t":"pos"')) { qBytes -= q[i].length; q.splice(i, 1); }
+      q.push(e); qBytes += e.length; flush();
+    }
+    async function flush() {
+      if (sending || !outbox) return;
+      sending = true;
+      while (alive && q.length && outbox) {
+        let n = 0, size = 0;
+        while (n < q.length && (n === 0 || size + q[n].length < 1.5e6)) size += q[n++].length;
+        const batch = q.splice(0, n), s = ++seq;   // tách khỏi hàng chờ trước khi gửi
+        let ok = false;
+        for (let tries = 0; alive && !ok && tries < 8; tries++) {
+          try {
+            const r = await fetch(`${RELAY}?box=${outbox}&from=${me}&s=${s}`, { method: 'POST', body: JSON.stringify(batch), cache: 'no-store' });
+            ok = r.ok;
+          } catch (_) {}
+          if (!ok) await sleep(800 + tries * 700);
+        }
+        qBytes -= size;
+        if (!ok) { setRelayNote('không tới được máy chủ'); lost(); break; }
+        lastTx = Date.now(); busyUntil = lastTx + 4000;
+      }
+      sending = false;
+    }
+    function take(e) {
+      const k = e[0], v = e.slice(1);
+      if (k === 'C') {
+        if (v.startsWith('hi:') && S.isHost) {
+          const g = v.slice(3);
+          if (peerTok || !/^[a-z0-9]{8,24}$/.test(g)) return;
+          peerTok = g; outbox = `${code}-${g}`; inbox = `${code}-${me}`;
+          push('Cok:' + me);
+          T.isOpen = true; setRelayNote('đã thấy máy kia'); onTransportOpen(T);
+        } else if (v.startsWith('ok:') && !S.isHost && !T.isOpen) {
+          const h = v.slice(3);
+          if (!/^[a-z0-9]{8,24}$/.test(h)) return;
+          peerTok = h; outbox = `${code}-${h}`;
+          T.isOpen = true; setRelayNote('đã nối'); onTransportOpen(T);
+        } else if (v === 'bye') lost();
+        return;
+      }
+      if (!T.isOpen) return;
+      if (k === 'S') onTransportData(T, v);
+      else if (k === 'B') onTransportData(T, unb64(v));
+    }
+    // Máy vào phòng chào máy tạo phòng vài giây một lần cho tới khi được trả lời.
+    // Khi đã nối: gửi tín hiệu còn sống, để biết máy kia đóng trang.
+    const timer = setInterval(() => {
+      if (!alive) return;
+      if (!T.isOpen && !S.isHost) push('Chi:' + me);
+      if (T.isOpen && Date.now() - lastTx > 5000) push('Ck');
+    }, 4000);
+    if (!S.isHost) push('Chi:' + me);
+    (async () => {
+      while (alive) {
+        let wait = 2000;
+        try {
+          const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 9000);
+          const r = await fetch(`${RELAY}?box=${inbox}`, { cache: 'no-store', signal: ctl.signal }); clearTimeout(tm);
+          if (!r.ok) throw new Error('relay ' + r.status);
+          const j = await r.json();
+          fails = 0;
+          let got = false;
+          for (const b of j.b || []) {
+            if (seen.has(b.k)) continue;
+            seen.add(b.k); got = true;
+            for (const e of b.m) if (alive && typeof e === 'string') take(e);
+          }
+          if (got) { lastRx = Date.now(); busyUntil = lastRx + 4000; }
+          wait = got ? 80 : Date.now() < busyUntil ? 250 : T.isOpen ? 900 : 1500;
+        } catch (_) {
+          if (++fails >= 4) setRelayNote('không tới được máy chủ');
+        }
+        if (!alive) return;
+        if (T.isOpen && Date.now() - lastRx > 30000) { lost(); return; }
+        if (!T.isOpen && Date.now() - started > 10 * 60e3) { lost(); return; }
+        await sleep(wait);
+      }
+    })();
+    return T;
+  }
+  addEventListener('pagehide', () => { if (S.conn && S.conn.kind === 'relay') S.conn.close(); });
+
   function newPeer(id) {
     const opts = { debug: 1, config: { iceServers: ICE } };
     return id ? new Peer(id, opts) : new Peer(opts);
@@ -335,6 +464,7 @@
       });
     } else setSig('peerjs', 'fail');
     startNostr(code);
+    scheduleRelay(15000);
   }
 
   function joinRoom(code) {
@@ -383,6 +513,7 @@
       });
     } else setSig('peerjs', 'fail');
     startNostr(code);
+    scheduleRelay(15000);
   }
 
   // Chọn một đường, đóng các đường còn lại.
@@ -391,8 +522,9 @@
     S.conn = T;
     for (const o of cands) if (o !== T) o.close();
     cands = [T];
-    if (T.kind === 'peerjs') { try { room && room.leave(); } catch (_) {} room = null; }
-    else { const p = S.peer; S.peer = null; try { p && p.destroy(); } catch (_) {} }
+    stopRelayTimer();
+    if (T.kind !== 'nostr') { try { room && room.leave(); } catch (_) {} room = null; }
+    if (T.kind !== 'peerjs') { const p = S.peer; S.peer = null; try { p && p.destroy(); } catch (_) {} }
   }
 
   function onTransportOpen(T) {
@@ -421,6 +553,7 @@
 
   function connected() {
     lobbyStatus('Đã kết nối', 'ok');
+    if (S.conn.kind === 'relay') toast('Mạng chặn nối thẳng, nên ảnh đi qua máy chủ Kéo Qua. Kéo sẽ trễ hơn một chút.', 4500);
     for (let i = 0; i < 4; i++) setTimeout(() => send({ t: 'ping', a: now() }), 150 + i * 250);
     vibrate(20);
     history.replaceState(null, '', location.pathname);
