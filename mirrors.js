@@ -62,7 +62,15 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
 
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    // Có bản mới: tải lại trang một lần (trừ khi đang nối với máy kia).
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      const s = window.__keoqua;
+      if (!hadController || reloaded || (s && (s.conn || s.code))) return;
+      reloaded = true; location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
   }
   window.KEOQUA_MIRRORS = MIRRORS;
 })();

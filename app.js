@@ -86,10 +86,22 @@
   // Đường nào nối được trước thì dùng đường đó; dữ liệu sau đó đi thẳng giữa hai máy.
   // Mã phòng không phụ thuộc tên miền, nên hai máy mở hai bản (Netlify, Vercel, GitHub Pages) vẫn nối được.
   const APP_ID = 'keoqua-phuoc-v1';
+  // Máy chủ STUN/TURN: TURN giúp hai máy nối được khi mạng (4G, Wi‑Fi công cộng) chặn kết nối thẳng.
+  const ICE = [
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
+    { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
+    { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },
+  ];
+  // Trạng thái từng đường bắt tay, hiện cho người dùng thấy đang kẹt ở đâu.
   const sig = { peerjs: 'wait', nostr: 'wait' };
-  let cands = [], room = null, roomT = null;
+  const SIG_VI = {
+    wait: 'đang kết nối…', ok: 'sẵn sàng', noroom: 'chưa thấy phòng', found: 'đã thấy máy kia, đang nối…',
+    ice: 'thấy máy kia nhưng mạng chặn kết nối', fail: 'không tới được máy chủ',
+  };
+  let cands = [], room = null, roomT = null, pjRetry = null, wake = null;
 
   function resetPeer() {
+    clearTimeout(pjRetry);
     for (const T of cands) { try { T.close(); } catch (_) {} }
     cands = [];
     try { S.peer && S.peer.destroy(); } catch (_) {}
@@ -99,15 +111,29 @@
     sig.peerjs = sig.nostr = 'wait';
   }
 
-  function sigText() {
-    const m = { wait: '…', ok: '✓', fail: '✕' };
-    return `Đường bắt tay: PeerJS ${m[sig.peerjs]} · Nostr ${m[sig.nostr]}`;
-  }
+  function sigText() { return `PeerJS: ${SIG_VI[sig.peerjs]} · Nostr: ${SIG_VI[sig.nostr]}`; }
+  let lobbyBase = '';
   function lobbyWaiting(base) {
+    if (base) lobbyBase = base;
     if (S.conn) return;
     const bad = sig.peerjs === 'fail' && sig.nostr === 'fail';
-    lobbyStatus(bad ? 'Không tới được máy chủ bắt tay nào. Kiểm tra mạng rồi thử lại.' : `${base} (${sigText()})`, bad ? 'err' : '');
+    lobbyStatus(bad ? 'Không tới được máy chủ bắt tay nào. Kiểm tra mạng rồi thử lại.' : `${lobbyBase}\n${sigText()}`, bad ? 'err' : '');
   }
+  function setSig(k, v) { if (sig[k] === v) return; sig[k] = v; lobbyWaiting(); }
+
+  // Giữ màn hình sáng khi đang chờ hoặc đang nối, để máy tạo phòng không ngủ mất phòng.
+  async function keepAwake(on) {
+    try {
+      if (on && !wake && navigator.wakeLock) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); }
+      if (!on && wake) { await wake.release(); wake = null; }
+    } catch (_) { wake = null; }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (S.code && (S.screen === 'lobby' || S.conn)) keepAwake(true);
+    // Quay lại trang: nối lại máy chủ PeerJS nếu bị ngắt khi màn hình tắt.
+    if (S.peer && S.peer.disconnected && !S.peer.destroyed) { try { S.peer.reconnect(); } catch (_) {} }
+  });
 
   function wrapPeerJS(c) {
     const T = {
@@ -118,10 +144,21 @@
       close: () => { try { c.close(); } catch (_) {} },
     };
     cands.push(T);
+    // Theo dõi ICE để biết khi nào mạng chặn kết nối.
+    const watchIce = () => {
+      const pc = c.peerConnection;
+      if (!pc) return setTimeout(watchIce, 200);
+      pc.addEventListener('iceconnectionstatechange', () => {
+        if (S.conn) return;
+        if (pc.iceConnectionState === 'checking') setSig('peerjs', 'found');
+        if (pc.iceConnectionState === 'failed') setSig('peerjs', 'ice');
+      });
+    };
+    watchIce();
     c.on('open', () => { T.isOpen = true; onTransportOpen(T); });
     c.on('data', d => onTransportData(T, d));
     c.on('close', () => { T.isOpen = false; onTransportClose(T); });
-    c.on('error', e => console.warn('peerjs conn', e));
+    c.on('error', e => { console.warn('peerjs conn', e); if (!S.conn && sig.peerjs === 'found') setSig('peerjs', 'ice'); });
     return T;
   }
 
@@ -133,15 +170,20 @@
     });
   }
 
-  async function startNostr(code, base) {
+  async function startNostr(code) {
     try {
       await loadScript('vendor/trystero-nostr.min.js');
-      if (S.code !== code) return;
-      const r = TrysteroNostr.joinRoom({ appId: APP_ID }, 'room-' + code);
+      if (S.code !== code || S.conn) return;
+      const r = TrysteroNostr.joinRoom({ appId: APP_ID, rtcConfig: { iceServers: ICE } }, 'room-' + code);
       room = r;
       const act = r.makeAction('m');
-      r.ready && r.ready.then(() => { if (room === r) { sig.nostr = 'ok'; lobbyWaiting(base); } }).catch(() => { sig.nostr = 'fail'; lobbyWaiting(base); });
-      setTimeout(() => { if (room === r && sig.nostr === 'wait') { sig.nostr = 'ok'; lobbyWaiting(base); } }, 6000);
+      Promise.resolve(r.ready).then(() => { if (room === r && sig.nostr === 'wait') setSig('nostr', 'ok'); }, () => { if (room === r) setSig('nostr', 'fail'); });
+      r.onError(e => {
+        console.warn('nostr', e);
+        if (room !== r || S.conn) return;
+        if (e.code === 'relay-failed' || e.code === 'identity-failed') setSig('nostr', 'fail');
+        if (e.code === 'peer-connect-failed' || e.code === 'handshake-failed') setSig('nostr', 'ice');
+      });
       r.onPeerJoin(({ peerId }) => {
         if (roomT && roomT.isOpen) return;
         let pending = 0;
@@ -157,11 +199,15 @@
       });
       act.onMessage((d, ctx) => { if (roomT && ctx.peerId === roomT.peerId) onTransportData(roomT, d); });
       r.onPeerLeave(({ peerId }) => { if (roomT && roomT.peerId === peerId) { roomT.isOpen = false; onTransportClose(roomT); roomT = null; } });
-      r.onError && r.onError(e => console.warn('nostr', e));
     } catch (e) {
       console.warn('nostr failed', e);
-      sig.nostr = 'fail'; lobbyWaiting(base);
+      setSig('nostr', 'fail');
     }
+  }
+
+  function newPeer(id) {
+    const opts = { debug: 1, config: { iceServers: ICE } };
+    return id ? new Peer(id, opts) : new Peer(opts);
   }
 
   function hostRoom() {
@@ -175,21 +221,22 @@
       const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
       $('#qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
     } catch (_) {}
-    const base = 'Đang chờ máy kia kết nối';
-    lobbyWaiting(base);
+    keepAwake(true);
+    lobbyWaiting('Đang chờ máy kia vào phòng. Giữ màn hình máy này sáng.');
     if (typeof Peer !== 'undefined') {
-      const peer = new Peer(PREFIX + code, { debug: 1 });
+      const peer = newPeer(PREFIX + code);
       S.peer = peer;
-      peer.on('open', () => { sig.peerjs = 'ok'; lobbyWaiting(base); });
-      peer.on('connection', c => { if (S.conn) { c.on('open', () => c.close()); return; } wrapPeerJS(c); });
-      peer.on('disconnected', () => { if (!peer.destroyed && !S.conn) setTimeout(() => !peer.destroyed && peer.reconnect(), 1500); });
+      peer.on('open', () => setSig('peerjs', 'ok'));
+      peer.on('connection', c => { if (S.conn) { c.on('open', () => c.close()); return; } setSig('peerjs', 'found'); wrapPeerJS(c); });
+      peer.on('disconnected', () => { if (!peer.destroyed && !S.conn) setTimeout(() => !peer.destroyed && peer.disconnected && peer.reconnect(), 1500); });
       peer.on('error', err => {
+        console.warn('peerjs', err.type, err);
         if (err.type === 'unavailable-id' && !S.conn) { hostRoom(); return; }
         if (S.conn) return;
-        sig.peerjs = 'fail'; lobbyWaiting(base);
+        if (['network', 'server-error', 'socket-error', 'socket-closed', 'browser-incompatible'].includes(err.type)) setSig('peerjs', 'fail');
       });
-    } else sig.peerjs = 'fail';
-    startNostr(code, base);
+    } else setSig('peerjs', 'fail');
+    startNostr(code);
   }
 
   function joinRoom(code) {
@@ -197,30 +244,40 @@
     S.isHost = false; S.code = code;
     show('lobby'); $('#lobby').className = 'screen active join';
     $('#joinInput').value = code;
-    const base = 'Đang tìm phòng ' + code;
-    lobbyWaiting(base);
+    keepAwake(true);
+    lobbyWaiting('Đang tìm phòng ' + code);
+    const started = Date.now();
     setTimeout(() => {
-      if (!S.conn && S.code === code) lobbyStatus(`Chưa nối được phòng ${code}. Kiểm tra mã, và để máy kia mở sẵn phòng. (${sigText()})`, 'err');
-    }, 25000);
+      if (S.conn || S.code !== code) return;
+      lobbyStatus(`Chưa nối được phòng ${code}.\n${sigText()}\nMáy tạo phòng cần mở sẵn mã ${code} và giữ màn hình sáng. Bấm Vào phòng để thử lại.`, 'err');
+    }, 30000);
     if (typeof Peer !== 'undefined') {
-      const peer = new Peer({ debug: 1 });
+      const peer = newPeer();
       S.peer = peer;
-      peer.on('open', () => {
-        sig.peerjs = 'ok'; lobbyWaiting(base);
+      const dial = () => {
+        if (S.conn || S.code !== code || peer.destroyed) return;
+        if (peer.disconnected) { try { peer.reconnect(); } catch (_) {} return; }
         wrapPeerJS(peer.connect(PREFIX + code, { reliable: true, serialization: 'raw' }));
-      });
+      };
+      peer.on('open', () => { if (sig.peerjs === 'wait') setSig('peerjs', 'ok'); dial(); });
       peer.on('error', err => {
+        console.warn('peerjs', err.type, err);
         if (S.conn) return;
-        // peer-unavailable: phòng chưa có trên PeerJS; vẫn còn đường Nostr
-        if (err.type !== 'peer-unavailable') sig.peerjs = 'fail';
-        lobbyWaiting(base);
+        if (err.type === 'peer-unavailable') {
+          // Phòng chưa có (máy kia chưa tạo xong, hoặc vừa mất mạng): thử lại vài lần.
+          setSig('peerjs', 'noroom');
+          if (Date.now() - started < 30000) { clearTimeout(pjRetry); pjRetry = setTimeout(dial, 2500); }
+          return;
+        }
+        if (['network', 'server-error', 'socket-error', 'socket-closed', 'browser-incompatible'].includes(err.type)) setSig('peerjs', 'fail');
       });
-    } else sig.peerjs = 'fail';
-    startNostr(code, base);
+    } else setSig('peerjs', 'fail');
+    startNostr(code);
   }
 
   // Chọn một đường, đóng các đường còn lại.
   function choose(T) {
+    clearTimeout(pjRetry);
     S.conn = T;
     for (const o of cands) if (o !== T) o.close();
     cands = [T];
@@ -1112,7 +1169,7 @@
     e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
     if (e.target.value.length === 4) $('#joinForm').requestSubmit ? $('#joinForm').requestSubmit() : null;
   });
-  document.querySelector('[data-back]').addEventListener('click', () => { resetPeer(); show('home'); });
+  document.querySelector('[data-back]').addEventListener('click', () => { resetPeer(); S.code = null; keepAwake(false); show('home'); });
   $('#btnManual').addEventListener('click', () => { $('#manualPad').hidden = !$('#manualPad').hidden; });
   document.querySelectorAll('#manualPad [data-side]').forEach(b => b.addEventListener('click', () => {
     applyLayout({ side: b.dataset.side, s: 0 }, true);

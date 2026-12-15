@@ -1,5 +1,5 @@
 // Kéo Qua · service worker: lưu ứng dụng để mở được khi mạng hoặc máy chủ trục trặc.
-const VERSION = 'keoqua-v1';
+const VERSION = 'keoqua-v2';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'mirrors.js', 'icon.svg', 'manifest.webmanifest',
   'vendor/peerjs.min.js', 'vendor/qrcode.js', 'vendor/trystero-nostr.min.js',
@@ -39,12 +39,15 @@ self.addEventListener('fetch', e => {
     return;
   }
 
-  // Tệp tĩnh: trả bản đã lưu ngay, đồng thời cập nhật ở nền.
+  // Tệp tĩnh: ưu tiên bản mới trên mạng (tối đa 4 giây), lỗi thì dùng bản đã lưu.
   e.respondWith((async () => {
     const cache = await caches.open(VERSION);
-    const hit = await cache.match(req, { ignoreSearch: true });
-    const net = fetch(req).then(res => { if (res && res.ok) cache.put(req, res.clone()); return res; }).catch(() => null);
-    if (hit) { e.waitUntil(net); return hit; }
-    return (await net) || Response.error();
+    try {
+      const res = await Promise.race([fetch(req), timeout(4000)]);
+      if (res && res.ok) cache.put(req, res.clone());
+      return res;
+    } catch (_) {
+      return (await cache.match(req, { ignoreSearch: true })) || Response.error();
+    }
   })());
 });
