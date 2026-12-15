@@ -15,7 +15,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <canvas id="fx" aria-hidden="true"></canvas>
@@ -62,6 +62,10 @@
     <button class="btn primary" type="submit">Kết nối</button>
   </form>
   <p id="lobbyStatus" class="status"><i class="spin"></i><span>Đang mở phòng…</span></p>
+  <div id="lanBox" class="lan" hidden>
+    <button id="lanBtn" class="btn small" type="button">Cho phép nối trong Wi‑Fi</button>
+    <p class="sub">Trình duyệt giấu địa chỉ của máy trong mạng nhà, nên hai máy cùng Wi‑Fi có thể không thấy đường tới nhau. Khi trang được quyền micro, trình duyệt mới cho nối thẳng. App tắt micro ngay, không ghi âm. Bấm trên cả hai máy.</p>
+  </div>
 </section>
 
 <!-- Căn vị trí hai máy -->
@@ -123,7 +127,7 @@
 
 <script src="vendor/peerjs.min.js"></script>
 <script src="vendor/qrcode.js"></script>
-<script src="mirrors.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="mirrors.js?v=4"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

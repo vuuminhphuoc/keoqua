@@ -137,7 +137,7 @@
     try { S.peer && S.peer.destroy(); } catch (_) {}
     try { room && room.leave(); } catch (_) {}
     room = null; roomT = null;
-    S.conn = null; S.peer = null; S.layout = null; S.nb = null;
+    S.conn = null; S.peer = null; S.layout = null; S.nb = null; S.redial = null;
     sig.peerjs = sig.nostr = 'wait';
   }
 
@@ -151,8 +151,50 @@
     if (S.conn) return;
     const bad = sig.peerjs === 'fail' && sig.nostr === 'fail';
     lobbyStatus(bad ? 'Không tới được máy chủ bắt tay nào. Kiểm tra mạng rồi thử lại.' : `${lobbyBase}\n${sigText()}`, bad ? 'err' : '');
+    const box = $('#lanBox');
+    if (box) box.hidden = lanOpen || !(sig.peerjs === 'ice' || sig.nostr === 'ice');
   }
   function setSig(k, v) { if (sig[k] === v) return; sig[k] = v; lobbyWaiting(); }
+
+  // ── Nối trong cùng Wi‑Fi ──
+  // Safari và Chrome thay địa chỉ của máy trong mạng nhà bằng một tên ẩn (.local). Nhiều modem không
+  // chuyển tên đó giữa các máy, và cũng không cho đi vòng ra Internet rồi quay về, nên hai máy cùng
+  // Wi‑Fi vẫn không tìm được đường. Khi trang đã được quyền micro hoặc camera, trình duyệt dùng địa
+  // chỉ thật, nên nối thẳng được. App xin quyền một lần rồi tắt micro ngay.
+  let lanOpen = false;
+  async function grabMic() {
+    const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+    st.getTracks().forEach(t => t.stop());
+    lanOpen = true;
+  }
+  // Nếu máy đã cho quyền từ trước thì mở luôn, không hiện hộp hỏi.
+  async function quietLan() {
+    if (lanOpen || !navigator.mediaDevices || !navigator.permissions) return;
+    try {
+      const p = await navigator.permissions.query({ name: 'microphone' });
+      if (p.state === 'granted') await grabMic();
+    } catch (_) {}
+  }
+  // Thử nối lại trong cùng phòng, giữ nguyên mã và vai trò.
+  function retrySameRoom() {
+    const code = S.code;
+    if (!code || S.conn) return;
+    for (const T of cands) { try { T.close(); } catch (_) {} }
+    cands = [];
+    try { room && room.leave(); } catch (_) {}
+    room = null; roomT = null;
+    if (sig.peerjs !== 'fail') sig.peerjs = S.peer && S.peer.open ? 'ok' : 'wait';
+    sig.nostr = 'wait';
+    lobbyWaiting();
+    if (!S.isHost && S.redial) S.redial(true);
+    startNostr(code);
+  }
+  $('#lanBtn').addEventListener('click', async () => {
+    try { await grabMic(); }
+    catch (_) { lobbyStatus('Chưa có quyền micro, nên chưa nối thẳng trong Wi‑Fi được. Mở lại trang và chọn Cho phép.', 'err'); return; }
+    vibrate(15);
+    retrySameRoom();
+  });
 
   // Giữ màn hình sáng khi đang chờ hoặc đang nối, để máy tạo phòng không ngủ mất phòng.
   async function keepAwake(on) {
@@ -184,14 +226,14 @@
       pc.addEventListener('iceconnectionstatechange', () => {
         if (S.conn) return;
         if (pc.iceConnectionState === 'checking') setSig('peerjs', 'found');
-        if (pc.iceConnectionState === 'failed') setSig('peerjs', 'ice');
+        if (pc.iceConnectionState === 'failed') { setSig('peerjs', 'ice'); if (!S.isHost && S.redial) S.redial(); }
       });
     };
     watchIce();
     c.on('open', () => { T.isOpen = true; onTransportOpen(T); });
     c.on('data', d => onTransportData(T, d));
     c.on('close', () => { T.isOpen = false; onTransportClose(T); });
-    c.on('error', e => { console.warn('peerjs conn', e); if (!S.conn && sig.peerjs === 'found') setSig('peerjs', 'ice'); });
+    c.on('error', e => { console.warn('peerjs conn', e); if (!S.conn && sig.peerjs === 'found') { setSig('peerjs', 'ice'); if (!S.isHost && S.redial) S.redial(); } });
     return T;
   }
 
@@ -256,7 +298,7 @@
     } catch (_) {}
     keepAwake(true);
     lobbyWaiting('Đang chờ máy kia vào phòng. Giữ màn hình máy này sáng.');
-    waitTurn().then(() => { if (S.code === code && S.isHost && !S.conn) openHost(code); });
+    Promise.all([waitTurn(), quietLan()]).then(() => { if (S.code === code && S.isHost && !S.conn) openHost(code); });
   }
 
   function openHost(code) {
@@ -283,7 +325,7 @@
     $('#joinInput').value = code;
     keepAwake(true);
     lobbyWaiting('Đang tìm phòng ' + code);
-    waitTurn().then(() => { if (S.code === code && !S.isHost && !S.conn && !S.peer && !room) openJoin(code); });
+    Promise.all([waitTurn(), quietLan()]).then(() => { if (S.code === code && !S.isHost && !S.conn && !S.peer && !room) openJoin(code); });
   }
 
   function openJoin(code) {
@@ -299,6 +341,14 @@
         if (S.conn || S.code !== code || peer.destroyed) return;
         if (peer.disconnected) { try { peer.reconnect(); } catch (_) {} return; }
         wrapPeerJS(peer.connect(PREFIX + code, { reliable: true, serialization: 'raw' }));
+      };
+      // Nối thẳng hỏng (mạng chặn): tự gọi lại vài lần, để khi máy kia vừa cho quyền nối trong Wi‑Fi thì nối được ngay.
+      let iceTries = 0;
+      S.redial = now => {
+        if (S.conn || S.code !== code || peer.destroyed) return;
+        clearTimeout(pjRetry);
+        if (now) iceTries = 0;
+        if (iceTries++ < 12) pjRetry = setTimeout(dial, now ? 300 : 8000);
       };
       peer.on('open', () => { if (sig.peerjs === 'wait') setSig('peerjs', 'ok'); dial(); });
       peer.on('error', err => {
