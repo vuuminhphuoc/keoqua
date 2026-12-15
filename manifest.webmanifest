@@ -1,0 +1,12 @@
+{
+  "name": "Kéo Qua",
+  "short_name": "Kéo Qua",
+  "description": "Kéo ảnh vắt ngang hai màn hình điện thoại. Tác giả: Phước.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#06060b",
+  "theme_color": "#06060b",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

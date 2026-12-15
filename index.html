@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="author" content="Phước (vuuminhphuoc)">
+<meta name="description" content="Kéo Qua: kéo một tấm ảnh liền mạch từ màn hình điện thoại này sang điện thoại kia, ngay trên trình duyệt. Tác giả: Phước.">
+<meta name="theme-color" content="#06060b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta property="og:title" content="Kéo Qua · kéo ảnh giữa hai điện thoại">
+<meta property="og:description" content="Đặt hai điện thoại cạnh nhau rồi kéo ảnh vắt ngang hai màn hình. Tác giả: Phước.">
+<title>Kéo Qua · kéo ảnh giữa hai điện thoại</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="fx" aria-hidden="true"></canvas>
+
+<!-- Màn hình chính -->
+<section id="home" class="screen active">
+  <div class="home-inner">
+    <div class="logo" aria-hidden="true">
+      <span class="phone a"></span><span class="phone b"></span><span class="chip"></span>
+    </div>
+    <h1>Kéo Qua</h1>
+    <p class="lead">Đặt hai điện thoại sát nhau, giữ một tấm ảnh rồi kéo nó vắt ngang qua màn hình máy kia.</p>
+    <div class="actions">
+      <button id="btnHost" class="btn primary">Tạo phòng</button>
+      <button id="btnJoin" class="btn">Vào phòng bằng mã</button>
+    </div>
+    <p class="note">Hai máy nên dùng chung một mạng Wi‑Fi để kéo mượt nhất.</p>
+    <div id="mirrorBanner" class="mirror-banner" hidden></div>
+    <details class="mirrors">
+      <summary>Các bản dự phòng</summary>
+      <ul id="mirrorList"></ul>
+      <p class="sub">Hai máy mở hai bản khác nhau vẫn nối được với nhau bằng cùng một mã phòng.</p>
+    </details>
+  </div>
+  <footer class="credit">
+    Tác giả <b>Phước</b> ·
+    <a href="https://github.com/vuuminhphuoc" target="_blank" rel="noopener">github.com/vuuminhphuoc</a> ·
+    <a href="https://vuuminhphuoc-portfolio.netlify.app" target="_blank" rel="noopener">portfolio</a>
+  </footer>
+</section>
+
+<!-- Phòng chờ -->
+<section id="lobby" class="screen">
+  <button class="back" data-back aria-label="Quay lại">‹</button>
+  <div class="lobby-host">
+    <p class="kicker">Mã phòng</p>
+    <div id="code" class="code">····</div>
+    <div id="qr" class="qr"></div>
+    <p class="sub">Trên máy kia, quét mã QR hoặc mở trang này rồi nhập mã.</p>
+  </div>
+  <form class="lobby-join" id="joinForm" autocomplete="off">
+    <p class="kicker">Nhập mã phòng trên máy kia</p>
+    <input id="joinInput" class="code-input" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="0000" aria-label="Mã phòng">
+    <button class="btn primary" type="submit">Kết nối</button>
+  </form>
+  <p id="lobbyStatus" class="status"><i class="spin"></i><span>Đang mở phòng…</span></p>
+</section>
+
+<!-- Căn vị trí hai máy -->
+<section id="calib" class="screen">
+  <div class="calib-text">
+    <p class="kicker">Đã kết nối</p>
+    <h2 id="calibTitle">Cho hai máy “thấy” nhau</h2>
+    <p id="calibSub">Đặt hai máy sát nhau. Vuốt một đường liền từ màn hình máy này sang màn hình máy kia.<br><span class="dim">Hoặc chạm cùng lúc một ngón vào mỗi máy, gần hai cạnh đang kề nhau.</span></p>
+  </div>
+  <div class="calib-manual">
+    <button id="btnManual" class="btn small ghost">Chọn tay vị trí máy kia</button>
+    <div id="manualPad" class="pad" hidden>
+      <span class="pad-label">Máy kia nằm ở</span>
+      <button data-side="top" class="btn small">↑ Trên</button>
+      <div class="pad-row">
+        <button data-side="left" class="btn small">← Trái</button>
+        <button data-side="right" class="btn small">Phải →</button>
+      </div>
+      <button data-side="bottom" class="btn small">↓ Dưới</button>
+    </div>
+  </div>
+</section>
+
+<!-- Thư viện ảnh -->
+<section id="main" class="screen">
+  <header class="topbar">
+    <div id="pill" class="pill"><i class="dot"></i><span>Đã nối</span></div>
+    <button id="btnRecal" class="btn small ghost">Căn lại</button>
+  </header>
+  <p class="tip">Giữ một ảnh khoảng nửa giây cho ảnh nổi lên, rồi kéo về phía máy kia.</p>
+  <div id="gallery" class="gallery">
+    <label class="tile add" id="addTile">
+      <input id="fileInput" type="file" accept="image/*" multiple hidden>
+      <span>＋</span><small>Thêm ảnh</small>
+    </label>
+  </div>
+  <div id="tray" class="tray">
+    <div class="tray-head">Đã nhận <span id="trayCount">0</span></div>
+    <div id="trayList" class="tray-list"><p class="tray-empty">Ảnh kéo từ máy kia sẽ rơi vào đây.</p></div>
+  </div>
+  <footer class="credit small">Kéo Qua · tác giả <b>Phước</b> · <a href="https://github.com/vuuminhphuoc" target="_blank" rel="noopener">@vuuminhphuoc</a></footer>
+</section>
+
+<div id="card" class="card" aria-hidden="true"><img alt="" draggable="false"></div>
+<div id="hint" class="hint" hidden>Chạm vào ảnh để kéo tiếp</div>
+
+<div id="viewer" class="viewer" hidden>
+  <img id="viewerImg" alt="">
+  <div class="viewer-bar">
+    <span id="viewerName"></span>
+    <div>
+      <button id="btnSave" class="btn primary small">Lưu ảnh</button>
+      <button id="btnClose" class="btn small">Đóng</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status"></div>
+
+<script src="vendor/peerjs.min.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="mirrors.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
