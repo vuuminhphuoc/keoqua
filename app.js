@@ -138,6 +138,7 @@
     try { room && room.leave(); } catch (_) {}
     room = null; roomT = null;
     S.conn = null; S.peer = null; S.layout = null; S.nb = null; S.redial = null;
+    foundAt = 0;
     sig.peerjs = sig.nostr = 'wait';
   }
 
@@ -152,9 +153,17 @@
     const bad = sig.peerjs === 'fail' && sig.nostr === 'fail';
     lobbyStatus(bad ? 'Không tới được máy chủ bắt tay nào. Kiểm tra mạng rồi thử lại.' : `${lobbyBase}\n${sigText()}`, bad ? 'err' : '');
     const box = $('#lanBox');
-    if (box) box.hidden = lanOpen || !(sig.peerjs === 'ice' || sig.nostr === 'ice');
+    const stuck = foundAt && Date.now() - foundAt > 10000;
+    if (box) box.hidden = lanOpen || !(sig.peerjs === 'ice' || sig.nostr === 'ice' || stuck);
   }
-  function setSig(k, v) { if (sig[k] === v) return; sig[k] = v; lobbyWaiting(); }
+  // Thấy máy kia mà hơn 10 giây chưa nối được cũng coi như mạng chặn, để hiện nút nối trong Wi‑Fi sớm.
+  let foundAt = 0;
+  function setSig(k, v) {
+    if (sig[k] === v) return;
+    sig[k] = v;
+    if (v === 'found' && !foundAt) { foundAt = Date.now(); setTimeout(lobbyWaiting, 10500); }
+    lobbyWaiting();
+  }
 
   // ── Nối trong cùng Wi‑Fi ──
   // Safari và Chrome thay địa chỉ của máy trong mạng nhà bằng một tên ẩn (.local). Nhiều modem không
