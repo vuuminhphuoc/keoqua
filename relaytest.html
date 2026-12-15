@@ -26,7 +26,9 @@ const active = f => (f.contentDocument.querySelector('.screen.active') || {}).id
   const tEdge = performance.now(); log('A tới mép');
   await sleep(2500); await watch.catch(() => log('B không thấy thẻ'));
   mouse(A, 'mouseup', W - 20, y); log('A thả tay ở mép');
-  await sleep(1200);
+  await until(() => B.contentDocument.getElementById('card').classList.contains('waiting'), 8000).then(() => log('B: thẻ chờ chạm'), () => log('B không vào trạng thái chờ; hint A: ' + A.contentDocument.getElementById('hint').textContent + ' | card A: ' + A.contentDocument.getElementById('card').className));
+  const cr = B.contentDocument.getElementById('card').getBoundingClientRect(); log(`thẻ B: x=${cr.left|0} y=${cr.top|0} w=${cr.width|0} h=${cr.height|0}`);
+  await sleep(200);
   const bx = 20; mouse(B, 'mousedown', bx, y); for (let i = 0; i < 20; i++) { mouse(B, 'mousemove', bx + i * 8, y); await sleep(16); }
   mouse(B, 'mouseup', bx + 160, y); const tDrop = performance.now(); log('B thả ảnh');
   await until(() => B.contentDocument.querySelector('.ritem.done')); log(`B nhận xong, ${((performance.now() - tDrop) / 1000).toFixed(2)}s sau khi thả`);
