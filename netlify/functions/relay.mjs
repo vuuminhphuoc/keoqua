@@ -36,32 +36,47 @@ export default async (req) => {
   if (req.method === 'POST') {
     const seq = url.searchParams.get('s') || '';
     const from = url.searchParams.get('from') || '';
-    if (!/^\d{1,9}$/.test(seq) || !/^[a-z0-9]{8,24}$/.test(from)) return reply(400, { error: 'seq' }, h);
+    const sm = /^([ab])(\d{1,9})$/.exec(seq);
+    if (!sm || !/^[a-z0-9]{8,24}$/.test(from)) return reply(400, { error: 'seq' }, h);
     const text = await req.text();
     if (text.length > MAX_BODY) return reply(413, { error: 'size' }, h);
     let list;
     try { list = JSON.parse(text); } catch (_) { return reply(400, { error: 'json' }, h); }
     if (!Array.isArray(list) || !list.every(x => typeof x === 'string')) return reply(400, { error: 'json' }, h);
     // Khoá theo thứ tự gửi. Gửi lại cùng số thứ tự thì ghi đè, không nhân đôi. Giờ gửi để dọn thư cũ.
-    await st.setJSON(`${box}/${seq.padStart(9, '0')}-${from}`, list, { metadata: { t: Date.now() } });
+    // Làn a: tin nhỏ (kéo, căn vị trí). Làn b: dữ liệu ảnh.
+    await st.setJSON(`${box}/${sm[1]}${sm[2].padStart(9, '0')}-${from}`, list, { metadata: { t: Date.now() } });
     return reply(200, { ok: true }, h);
   }
 
   if (req.method === 'GET') {
-    const { blobs } = await st.list({ prefix: box + '/' });
-    const keys = blobs.map(b => b.key).sort();
-    const out = [];
+    const lane = url.searchParams.get('lane') || '';
+    if (lane && !/^[ab]$/.test(lane)) return reply(400, { error: 'lane' }, h);
+    // wait: giữ yêu cầu tối đa vài giây cho tới khi có thư, để thư tới gần như ngay mà ít lượt gọi.
+    const wait = Math.min(6000, Math.max(0, parseInt(url.searchParams.get('wait') || '0', 10) || 0));
+    const cap = lane === 'a' ? 5e5 : MAX_OUT;
+    const until = Date.now() + wait;
+    let keys = [];
+    for (;;) {
+      const { blobs } = await st.list({ prefix: box + '/' + lane });
+      keys = blobs.map(b => b.key).sort().slice(0, lane === 'a' ? 60 : 4);
+      if (keys.length || Date.now() >= until) break;
+      await new Promise(r => setTimeout(r, 120));
+    }
+    const got = await Promise.all(keys.map(k => st.getWithMetadata(k, { type: 'json' }).catch(() => null)));
+    const out = [], done = [];
     let size = 0;
-    for (const key of keys) {
-      const e = await st.getWithMetadata(key, { type: 'json' });
+    for (let i = 0; i < keys.length; i++) {
+      const e = got[i];
       const fresh = e && e.metadata && Date.now() - e.metadata.t < MAX_AGE;
       if (fresh && Array.isArray(e.data)) {
         const n = e.data.reduce((a, x) => a + x.length, 0);
-        if (out.length && size + n > MAX_OUT) break;   // phần còn lại để lần lấy sau
-        out.push({ k: key.slice(box.length + 1), m: e.data }); size += n;
+        if (out.length && size + n > cap) break;   // phần còn lại để lần lấy sau
+        out.push({ k: keys[i].slice(box.length + 1), m: e.data }); size += n;
       }
-      await st.delete(key);
+      done.push(keys[i]);
     }
+    await Promise.all(done.map(k => st.delete(k)));
     return reply(200, { b: out }, h);
   }
   return reply(405, { error: 'method' }, h);

@@ -159,7 +159,7 @@
     showDiag();
   }
   // Dòng chi tiết nhỏ dưới cùng màn hình chờ, để chụp gửi khi báo lỗi.
-  const APP_VER = 'v7';
+  const APP_VER = 'v8';
   function showDiag() {
     const el = $('#rtcDiag');
     if (!el || S.screen !== 'lobby') return;
@@ -325,49 +325,57 @@
   function startRelay(code) {
     const me = rid(), started = Date.now(), seen = new Set();
     let inbox = `${code}-${S.isHost ? 'host' : me}`, outbox = S.isHost ? null : `${code}-host`;
-    let seq = 0, q = [], qBytes = 0, sending = false, alive = true, peerTok = null;
-    let lastRx = Date.now(), lastTx = 0, busyUntil = 0, fails = 0;
+    let alive = true, peerTok = null, lastRx = Date.now(), lastTx = 0, fails = 0, bulkWant = 0;
+    // Hai làn: làn "a" cho tin nhỏ (kéo, căn vị trí) đi ngay; làn "b" cho dữ liệu ảnh, để ảnh lớn
+    // không chặn hiệu ứng kéo.
+    const lanes = { a: { q: [], bytes: 0, seq: 0, busy: false }, b: { q: [], bytes: 0, seq: 0, busy: false } };
     const T = {
       kind: 'relay', isOpen: false,
       get open() { return T.isOpen && alive; },
-      send: x => push(typeof x === 'string' ? 'S' + x : 'B' + b64(x instanceof ArrayBuffer ? x : x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength))),
-      backlog: () => qBytes,
+      send: x => {
+        if (typeof x !== 'string') return push('b', 'B' + b64(x instanceof ArrayBuffer ? x : x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength)));
+        push(/^\{"t":"f(end|data)"/.test(x) ? 'b' : 'a', 'S' + x);
+      },
+      backlog: () => lanes.b.bytes,
       close: () => {
         if (!alive) return;
         alive = false; T.isOpen = false; clearInterval(timer);
-        if (outbox && peerTok) { try { navigator.sendBeacon(`${RELAY}?box=${outbox}&from=${me}&s=${++seq}`, JSON.stringify(['Cbye'])); } catch (_) {} }
+        if (outbox && peerTok) { try { navigator.sendBeacon(`${RELAY}?box=${outbox}&from=${me}&s=a${++lanes.a.seq}`, JSON.stringify(['Cbye'])); } catch (_) {} }
         if (relayT === T) relayT = null;
       },
     };
     relayT = T; cands.push(T);
     setRelayNote('đang thử');
     const lost = () => { if (!alive) return; T.close(); onTransportClose(T); };
-    function push(e) {
+    function push(lane, e) {
       if (!alive) return;
+      const L = lanes[lane];
       // Chỉ cần vị trí kéo mới nhất; bỏ các vị trí cũ chưa gửi đi.
-      if (e.startsWith('S{"t":"pos"')) for (let i = q.length - 1; i >= 0; i--) if (q[i].startsWith('S{"t":"pos"')) { qBytes -= q[i].length; q.splice(i, 1); }
-      q.push(e); qBytes += e.length; flush();
+      if (e.startsWith('S{"t":"pos"')) for (let i = L.q.length - 1; i >= 0; i--) if (L.q[i].startsWith('S{"t":"pos"')) { L.bytes -= L.q[i].length; L.q.splice(i, 1); }
+      L.q.push(e); L.bytes += e.length; flush(lane);
     }
-    async function flush() {
-      if (sending || !outbox) return;
-      sending = true;
-      while (alive && q.length && outbox) {
+    async function flush(lane) {
+      const L = lanes[lane];
+      if (L.busy || !outbox) return;
+      L.busy = true;
+      while (alive && L.q.length && outbox) {
         let n = 0, size = 0;
-        while (n < q.length && (n === 0 || size + q[n].length < 1.5e6)) size += q[n++].length;
-        const batch = q.splice(0, n), s = ++seq;   // tách khỏi hàng chờ trước khi gửi
+        const cap = lane === 'a' ? 2e5 : 1.2e6;
+        while (n < L.q.length && (n === 0 || size + L.q[n].length < cap)) size += L.q[n++].length;
+        const batch = L.q.splice(0, n), s = lane + (++L.seq);   // tách khỏi hàng chờ trước khi gửi
         let ok = false;
         for (let tries = 0; alive && !ok && tries < 8; tries++) {
           try {
             const r = await fetch(`${RELAY}?box=${outbox}&from=${me}&s=${s}`, { method: 'POST', body: JSON.stringify(batch), cache: 'no-store' });
             ok = r.ok;
           } catch (_) {}
-          if (!ok) await sleep(800 + tries * 700);
+          if (!ok) await sleep(600 + tries * 600);
         }
-        qBytes -= size;
+        L.bytes -= size;
         if (!ok) { setRelayNote('không tới được máy chủ'); lost(); break; }
-        lastTx = Date.now(); busyUntil = lastTx + 4000;
+        lastTx = Date.now();
       }
-      sending = false;
+      L.busy = false;
     }
     function take(e) {
       const k = e[0], v = e.slice(1);
@@ -376,54 +384,76 @@
           const g = v.slice(3);
           if (peerTok || !/^[a-z0-9]{8,24}$/.test(g)) return;
           peerTok = g; outbox = `${code}-${g}`; inbox = `${code}-${me}`;
-          push('Cok:' + me);
-          T.isOpen = true; setRelayNote('đã thấy máy kia'); onTransportOpen(T);
+          push('a', 'Cok:' + me);
+          T.isOpen = true; setRelayNote('đã thấy máy kia'); onTransportOpen(T); loops();
         } else if (v.startsWith('ok:') && !S.isHost && !T.isOpen) {
           const h = v.slice(3);
           if (!/^[a-z0-9]{8,24}$/.test(h)) return;
           peerTok = h; outbox = `${code}-${h}`;
-          T.isOpen = true; setRelayNote('đã nối'); onTransportOpen(T);
+          T.isOpen = true; setRelayNote('đã nối'); onTransportOpen(T); loops();
         } else if (v === 'bye') lost();
+        else if (v === 'bulk') bulkWant = Date.now() + 20000;
         return;
       }
       if (!T.isOpen) return;
-      if (k === 'S') onTransportData(T, v);
-      else if (k === 'B') onTransportData(T, unb64(v));
+      if (k === 'S') {
+        // Có ảnh sắp tới: bắt đầu lấy làn dữ liệu ảnh.
+        if (v.startsWith('{"t":"fstart"')) bulkWant = Date.now() + 20000;
+        onTransportData(T, v);
+      } else if (k === 'B') { bulkWant = Date.now() + 20000; onTransportData(T, unb64(v)); }
+    }
+    async function get(lane, wait) {
+      const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), wait + 8000);
+      try {
+        const r = await fetch(`${RELAY}?box=${inbox}${lane ? '&lane=' + lane : ''}${wait ? '&wait=' + wait : ''}`, { cache: 'no-store', signal: ctl.signal });
+        if (!r.ok) throw new Error('relay ' + r.status);
+        const j = await r.json();
+        fails = 0;
+        let got = false;
+        for (const b of j.b || []) {
+          if (seen.has(b.k)) continue;
+          seen.add(b.k); got = true;
+          for (const e of b.m) if (alive && typeof e === 'string') take(e);
+        }
+        if (got) lastRx = Date.now();
+        return got;
+      } finally { clearTimeout(tm); }
+    }
+    // Trước khi nối: hỏi hộp thư vài giây một lần.
+    (async () => {
+      while (alive && !T.isOpen) {
+        try { await get('', 0); } catch (_) { if (++fails >= 4) setRelayNote('không tới được máy chủ'); }
+        if (!alive || T.isOpen) return;
+        if (Date.now() - started > 10 * 60e3) { lost(); return; }
+        await sleep(1200);
+      }
+    })();
+    // Khi đã nối: máy chủ giữ yêu cầu tới khi có thư (tối đa vài giây), nên thư tới gần như ngay.
+    let looping = false;
+    function loops() {
+      if (looping) return;
+      looping = true;
+      (async () => {
+        while (alive) {
+          try { await get('a', 6000); } catch (_) { if (++fails >= 4) setRelayNote('không tới được máy chủ'); await sleep(1000); }
+          if (alive && Date.now() - lastRx > 30000) { lost(); return; }
+        }
+      })();
+      (async () => {
+        while (alive) {
+          if (Date.now() > bulkWant) { await sleep(150); continue; }
+          try { await get('b', 4000); } catch (_) { await sleep(1000); }
+        }
+      })();
     }
     // Máy vào phòng chào máy tạo phòng vài giây một lần cho tới khi được trả lời.
     // Khi đã nối: gửi tín hiệu còn sống, để biết máy kia đóng trang.
     const timer = setInterval(() => {
       if (!alive) return;
-      if (!T.isOpen && !S.isHost) push('Chi:' + me);
-      if (T.isOpen && Date.now() - lastTx > 5000) push('Ck');
+      if (!T.isOpen && !S.isHost) push('a', 'Chi:' + me);
+      if (T.isOpen && Date.now() - lastTx > 5000) push('a', 'Ck');
     }, 4000);
-    if (!S.isHost) push('Chi:' + me);
-    (async () => {
-      while (alive) {
-        let wait = 2000;
-        try {
-          const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 9000);
-          const r = await fetch(`${RELAY}?box=${inbox}`, { cache: 'no-store', signal: ctl.signal }); clearTimeout(tm);
-          if (!r.ok) throw new Error('relay ' + r.status);
-          const j = await r.json();
-          fails = 0;
-          let got = false;
-          for (const b of j.b || []) {
-            if (seen.has(b.k)) continue;
-            seen.add(b.k); got = true;
-            for (const e of b.m) if (alive && typeof e === 'string') take(e);
-          }
-          if (got) { lastRx = Date.now(); busyUntil = lastRx + 4000; }
-          wait = got ? 80 : Date.now() < busyUntil ? 250 : T.isOpen ? 900 : 1500;
-        } catch (_) {
-          if (++fails >= 4) setRelayNote('không tới được máy chủ');
-        }
-        if (!alive) return;
-        if (T.isOpen && Date.now() - lastRx > 30000) { lost(); return; }
-        if (!T.isOpen && Date.now() - started > 10 * 60e3) { lost(); return; }
-        await sleep(wait);
-      }
-    })();
+    if (!S.isHost) push('a', 'Chi:' + me);
     return T;
   }
   addEventListener('pagehide', () => { if (S.conn && S.conn.kind === 'relay') S.conn.close(); });
@@ -593,8 +623,9 @@
       case 'pos': onRemotePos(m); break;
       case 'hang': onRemoteHang(m); break;
       case 'capture': onRemoteCapture(m); break;
-      case 'timeout': if (S.drag && S.drag.id === m.id) onDragTimeout(false); break;
-      case 'cancel': if (S.drag && S.drag.id === m.id) { hideCard(); S.drag = null; setHint(false); S.glow.ti = 0; } break;
+      case 'timeout': dropPending(m.id); if (S.drag && S.drag.id === m.id) onDragTimeout(false); break;
+      case 'cancel': dropPending(m.id); if (S.drag && S.drag.id === m.id) { hideCard(); S.drag = null; setHint(false); S.glow.ti = 0; } break;
+      case 'fabort': dropPending(m.id); break;
       case 'drop': onRemoteDrop(m); break;
       case 'fstart': onFileStart(m); break;
       case 'fend': onFileEnd(m); break;
@@ -815,26 +846,42 @@
   }
 
   // ───────────────────────── Ảnh nhận được ─────────────────────────
-  function trayEnsure(id, thumb) {
+  // Ảnh có thể tới trước khi thả (máy kia gửi sớm lúc đang kéo), nên bản ghi có trước, ô trong khay có sau.
+  function recEntry(id) {
     let r = S.received.get(id);
-    if (!r) {
-      r = { id, parts: null, got: 0, size: 0, n: 0, name: 'anh.jpg', type: 'image/jpeg', done: false };
-      S.received.set(id, r);
+    if (!r) { r = { id, parts: null, got: 0, size: 0, n: 0, name: 'anh.jpg', type: 'image/jpeg', done: false, el: null }; S.received.set(id, r); }
+    return r;
+  }
+  function trayProgress(r) {
+    if (!r.el) return;
+    const pct = r.done ? 100 : Math.min(100, Math.round(r.got / Math.max(1, r.size) * 100));
+    r.el.querySelector('.bar').style.width = pct + '%';
+    r.el.querySelector('.pct').textContent = pct + '%';
+  }
+  function trayEnsure(id, thumb) {
+    const r = recEntry(id);
+    if (!r.el) {
       const el = document.createElement('button');
       el.className = 'ritem';
       el.innerHTML = `<img alt="" draggable="false"><i class="bar"></i><span class="pct">0%</span>`;
-      if (thumb) el.querySelector('img').src = thumb;
+      if (r.done) { el.classList.add('done'); el.querySelector('img').src = r.url; }
+      else if (thumb) el.querySelector('img').src = thumb;
       const empty = trayList.querySelector('.tray-empty'); if (empty) empty.remove();
       trayList.prepend(el);
       el.addEventListener('click', () => r.done && openViewer(r));
       r.el = el;
-      $('#trayCount').textContent = S.received.size;
+      $('#trayCount').textContent = trayList.querySelectorAll('.ritem').length;
+      trayProgress(r);
+      if (r.done) setTimeout(() => { vibrate(25); toast(`Đã nhận ${r.name} (${fmtSize(r.size)})`); }, 400);
     }
     return r;
   }
+  // Bỏ ảnh gửi sớm khi người kéo đổi ý.
+  function dropPending(id) { const r = S.received.get(id); if (r && !r.el) { if (r.url) URL.revokeObjectURL(r.url); S.received.delete(id); } }
 
   function onFileStart(m) {
-    const r = trayEnsure(m.id, null);
+    const r = recEntry(m.id);
+    if (r.done) return;
     Object.assign(r, { name: m.name, type: m.type, size: m.size, n: m.n, parts: new Array(m.n), got: 0 });
   }
 
@@ -846,9 +893,7 @@
     if (!r || !r.parts) return;
     r.parts[seq] = new Uint8Array(buf, 8);
     r.got += buf.byteLength - 8;
-    const pct = Math.min(100, Math.round(r.got / Math.max(1, r.size) * 100));
-    r.el.querySelector('.bar').style.width = pct + '%';
-    r.el.querySelector('.pct').textContent = pct + '%';
+    trayProgress(r);
     if (r.ended && r.got >= r.size) onFileEnd({ id });
   }
 
@@ -860,25 +905,35 @@
     r.blob = new Blob(r.parts.filter(Boolean), { type: r.type });
     r.url = URL.createObjectURL(r.blob);
     r.parts = null; r.done = true;
+    if (!r.el) return;   // chưa thả: chờ tới khi thả mới hiện
     r.el.classList.add('done');
     r.el.querySelector('img').src = r.url;
+    trayProgress(r);
     vibrate(25);
     toast(`Đã nhận ${r.name} (${fmtSize(r.size)})`);
   }
 
+  // Gửi ảnh sớm khi thẻ đã sát mép máy kia, để lúc thả ảnh tới gần như ngay.
+  const sending = new Map(), aborted = new Set();
+  function startSend(item, id) {
+    if (!sending.has(id)) sending.set(id, sendFile(item, id).finally(() => setTimeout(() => sending.delete(id), 60000)));
+    return sending.get(id);
+  }
+  function abortSend(id) { if (sending.has(id)) { aborted.add(id); send({ t: 'fabort', id }); } }
   async function sendFile(item, id) {
     const buf = await item.blob.arrayBuffer();
     const n = Math.max(1, Math.ceil(buf.byteLength / CHUNK));
     send({ t: 'fstart', id, name: item.name, type: item.type, size: buf.byteLength, n });
     for (let i = 0; i < n; i++) {
-      if (!(S.conn && S.conn.open)) return;
+      if (!(S.conn && S.conn.open)) throw new Error('closed');
+      if (aborted.has(id)) return;
       const part = new Uint8Array(buf, i * CHUNK, Math.min(CHUNK, buf.byteLength - i * CHUNK));
       const frame = new Uint8Array(8 + part.byteLength);
       const dv = new DataView(frame.buffer); dv.setUint32(0, id); dv.setUint32(4, i);
       frame.set(part, 8);
       S.conn.send(frame.buffer);
       if (i % 8 === 7) {
-        while (S.conn && S.conn.open && S.conn.backlog() > 1.5e6) await sleep(12);
+        while (S.conn && S.conn.open && !aborted.has(id) && S.conn.backlog() > 1.5e6) await sleep(12);
       }
     }
     send({ t: 'fend', id });
@@ -1020,7 +1075,7 @@
     send({ t: 'capture', id: d.id });
     cardEl.classList.remove('waiting');
     setHint(false);
-    if (d.owner) { send({ t: 'cancel', id: d.id }); flyHome(); }
+    if (d.owner) { send({ t: 'cancel', id: d.id }); abortSend(d.id); flyHome(); }
     else {
       const side = S.layout.side;
       const a = clamp(alongOf(side, S.card.tcx, S.card.tcy), 80, (isHorizontal(side) ? S.me.h : S.me.w) - 80);
@@ -1044,7 +1099,7 @@
       const cardD = side === 'right' ? S.me.w - (r.x + r.w) : side === 'left' ? r.x : side === 'bottom' ? S.me.h - (r.y + r.h) : r.y;
       if (fingerD < 40 || -cardD > across * .3) { hang(); return; }
     }
-    if (d.owner) { send({ t: 'cancel', id: d.id }); flyHome(); }
+    if (d.owner) { send({ t: 'cancel', id: d.id }); abortSend(d.id); flyHome(); }
     else dropHere(p);
   }
 
@@ -1069,6 +1124,7 @@
 
   function flyHome() {
     const d = S.drag;
+    if (d.owner) abortSend(d.id);
     d.role = 'home';
     S.glow.ti = 0;
     const tile = d.tile && document.contains(d.tile) ? d.tile : null;
@@ -1108,7 +1164,8 @@
     S.drag = null; S.glow.ti = 0;
     S.flash = 1; S.flashSide = S.layout && S.layout.side;
     setHint(false);
-    sendFile(item, m.id).then(() => toast('Đã gửi ' + item.name)).catch(() => toast('Gửi ảnh bị lỗi'));
+    aborted.delete(m.id);
+    startSend(item, m.id).then(() => toast('Đã gửi ' + item.name)).catch(() => toast('Gửi ảnh bị lỗi'));
   }
 
   function endDrag(silent) {
@@ -1340,6 +1397,7 @@
     const I = clamp(1 - cardD / 150, 0, 1);
     const a = alongOf(side, C.tcx, C.tcy);
     S.glow.ti = I; S.glow.ta = a;
+    if (I > .2 && !d.early) { d.early = true; aborted.delete(d.id); startSend(d.item, d.id).catch(() => {}); }
     const [nx, ny] = toNb(C.tcx, C.tcy);
     send({ t: 'pos', id: d.id, x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10, sc: C.tsc, r: Math.round(C.trot * 10) / 10, gi: Math.round(I * 100) / 100, ga: Math.round(alongOf(OPP[side], nx, ny)) });
   }

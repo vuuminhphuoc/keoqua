@@ -40,7 +40,7 @@ Safari và Chrome giấu địa chỉ của máy trong mạng nhà sau một tê
 
 ### Đường dự phòng qua máy chủ Kéo Qua
 
-Nếu hai máy đã thấy nhau mà vẫn không nối thẳng được (khoảng 7 giây sau khi thấy nhau), ứng dụng tự chuyển sang đường dự phòng: dữ liệu đi qua hàm `/api/relay` (`netlify/functions/relay.mjs`, lưu tạm bằng Netlify Blobs). Mỗi máy có một hộp thư; thư bị xoá ngay khi máy kia lấy, và hàm `relay-clean` xoá thư bỏ quên sau 10 phút. Không cần cài gì thêm. Đường này chậm hơn nối thẳng, nên khi kéo, ảnh bên máy kia sẽ trễ hơn một chút. Bản Vercel và GitHub Pages dùng hàm của bản Netlify.
+Nếu hai máy đã thấy nhau mà vẫn không nối thẳng được (khoảng 7 giây sau khi thấy nhau), ứng dụng tự chuyển sang đường dự phòng: dữ liệu đi qua hàm `/api/relay` (`netlify/functions/relay.mjs`, lưu tạm bằng Netlify Blobs). Mỗi máy có một hộp thư; thư bị xoá ngay khi máy kia lấy, và hàm `relay-clean` xoá thư bỏ quên sau 10 phút. Không cần cài gì thêm. Tin nhỏ (vị trí kéo) và dữ liệu ảnh đi hai làn riêng, máy chủ giữ yêu cầu tới khi có thư nên tin tới gần như ngay, và ảnh được gửi sớm từ lúc thẻ chạm mép máy kia. Dù vậy đường này vẫn chậm hơn nối thẳng. Bản Vercel và GitHub Pages dùng hàm của bản Netlify.
 
 ### Máy chủ chuyển tiếp (TURN)
 
@@ -99,7 +99,7 @@ Safari and Chrome hide a phone's local address behind a `.local` name, and many 
 
 ### Fallback through the Kéo Qua server
 
-If the phones can see each other but still can't connect directly (about 7 seconds after they find each other), the app switches to a fallback: data goes through `/api/relay` (`netlify/functions/relay.mjs`, stored briefly in Netlify Blobs). Each phone has a mailbox; a message is deleted as soon as the other phone reads it, and `relay-clean` removes anything left behind after 10 minutes. Nothing to set up. It is slower than a direct connection, so dragging shows up on the other phone with a little delay. The Vercel and GitHub Pages mirrors use the Netlify endpoint.
+If the phones can see each other but still can't connect directly (about 7 seconds after they find each other), the app switches to a fallback: data goes through `/api/relay` (`netlify/functions/relay.mjs`, stored briefly in Netlify Blobs). Each phone has a mailbox; a message is deleted as soon as the other phone reads it, and `relay-clean` removes anything left behind after 10 minutes. Nothing to set up. Small messages (drag position) and photo data travel in separate lanes, the server holds each request until a message arrives so it lands almost at once, and the photo starts sending as soon as the card touches the other phone's edge. It is still slower than a direct connection. The Vercel and GitHub Pages mirrors use the Netlify endpoint.
 
 ### TURN relay
 
