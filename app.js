@@ -155,7 +155,17 @@
     const box = $('#lanBox');
     const stuck = foundAt && Date.now() - foundAt > 10000;
     if (box) box.hidden = lanOpen || !(sig.peerjs === 'ice' || sig.nostr === 'ice' || stuck);
+    showDiag();
   }
+  // Dòng chi tiết nhỏ dưới cùng màn hình chờ, để chụp gửi khi báo lỗi.
+  const APP_VER = 'v6';
+  function showDiag() {
+    const el = $('#rtcDiag');
+    if (!el || S.screen !== 'lobby') return;
+    el.textContent = `Bản ${APP_VER} · micro ${lanOpen ? 'có' : 'chưa'} · TURN ${turnSource || 'không'}` + (window.__kqDiag ? '\n' + window.__kqDiag() : '');
+  }
+  window.addEventListener('keoqua-rtc', () => showDiag());
+
   // Thấy máy kia mà hơn 10 giây chưa nối được cũng coi như mạng chặn, để hiện nút nối trong Wi‑Fi sớm.
   let foundAt = 0;
   function setSig(k, v) {

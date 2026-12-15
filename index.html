@@ -15,7 +15,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <canvas id="fx" aria-hidden="true"></canvas>
@@ -66,6 +66,7 @@
     <button id="lanBtn" class="btn small" type="button">Cho phép nối trong Wi‑Fi</button>
     <p class="sub">Trình duyệt giấu địa chỉ của máy trong mạng nhà, nên hai máy cùng Wi‑Fi có thể không thấy đường tới nhau. Khi trang được quyền micro, trình duyệt mới cho nối thẳng. App tắt micro ngay, không ghi âm. Bấm trên cả hai máy.</p>
   </div>
+  <p id="rtcDiag" class="diag"></p>
 </section>
 
 <!-- Căn vị trí hai máy -->
@@ -125,9 +126,10 @@
 
 <div id="toast" class="toast" role="status"></div>
 
+<script src="rtcdiag.js?v=6"></script>
 <script src="vendor/peerjs.min.js"></script>
 <script src="vendor/qrcode.js"></script>
-<script src="mirrors.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="mirrors.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
