@@ -1,5 +1,5 @@
 // Kéo Qua · service worker: lưu ứng dụng để mở được khi mạng hoặc máy chủ trục trặc.
-const VERSION = 'keoqua-v2';
+const VERSION = 'keoqua-v3';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'mirrors.js', 'icon.svg', 'manifest.webmanifest',
   'vendor/peerjs.min.js', 'vendor/qrcode.js', 'vendor/trystero-nostr.min.js',
@@ -23,6 +23,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;           // không đụng tới máy chủ bắt tay
   if (url.pathname.endsWith('/health.json')) return;     // luôn hỏi thẳng máy chủ
+  if (url.pathname.includes('/api/')) return;            // tài khoản TURN luôn lấy mới
 
   if (req.mode === 'navigate') {
     // Ưu tiên mạng (tối đa 4 giây), lỗi thì dùng bản đã lưu.

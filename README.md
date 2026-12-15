@@ -32,7 +32,18 @@ Lấy cảm hứng từ hiệu ứng kéo ảnh qua lại giữa hai điện tho
 
 - Hai màn hình được coi là có cùng mật độ điểm ảnh (CSS px), nên kích thước thẻ có thể lệch nhẹ giữa hai máy khác nhau.
 - Trên Android dùng điều hướng bằng cử chỉ, vuốt từ mép màn hình có thể bị hệ thống hiểu là "quay lại". Khi đó hãy chạm vào ảnh hơi lùi vào trong màn hình một chút, hoặc dùng nút **Chọn tay vị trí máy kia** lúc căn.
-- Nếu hai máy ở hai mạng khác nhau, WebRTC sẽ đi qua máy chủ TURN công cộng của PeerJS và có thể chậm hơn.
+- Hai máy cần nối được với nhau. Cùng một Wi‑Fi thường nối thẳng được. Khác mạng (một máy 4G) hoặc Wi‑Fi chặn máy với máy thì cần máy chủ chuyển tiếp TURN, xem phần dưới.
+
+### Máy chủ chuyển tiếp (TURN)
+
+Máy chủ TURN công cộng miễn phí (như OpenRelay) đã ngừng cho dùng tài khoản chung, nên ứng dụng lấy tài khoản TURN tạm thời từ hàm `/api/turn` (`netlify/functions/turn.mjs` và `api/turn.mjs`). Khoá bí mật nằm trong biến môi trường của Netlify/Vercel, không bao giờ gửi về trình duyệt. Bản GitHub Pages mượn hàm của bản Netlify hoặc Vercel.
+
+Cài một trong hai (đặt ở cả Netlify và Vercel):
+
+- **Cloudflare Realtime TURN** (miễn phí 1.000 GB): `CF_TURN_KEY_ID`, `CF_TURN_KEY_TOKEN`
+- **Metered** (miễn phí 20 GB/tháng): `METERED_APP` (tên app, ví dụ `keoqua`), `METERED_API_KEY`
+
+Trang `diag.html` kiểm tra máy chủ chuyển tiếp nào dùng được trên mạng của bạn.
 
 ### Bản dự phòng
 
@@ -72,7 +83,11 @@ Inspired by cross‑phone drag effects where you push a photo off one screen and
 
 - Both screens are assumed to have the same CSS pixel density, so the card can be slightly different in size on very different phones.
 - On Android with gesture navigation, a swipe that starts at the screen edge may be taken as "back". Touch the card a little further in from the edge, or use the manual direction picker during calibration.
-- If the phones are on different networks, traffic may be relayed through PeerJS's public TURN servers and be slower.
+- The phones must be able to reach each other. On the same Wi‑Fi they usually connect directly. On different networks (one on mobile data) or a Wi‑Fi that blocks device-to-device traffic, a TURN relay is needed.
+
+### TURN relay
+
+Free public TURN credentials (such as OpenRelay's shared account) are no longer offered, so the app fetches short-lived TURN credentials from `/api/turn` (`netlify/functions/turn.mjs` and `api/turn.mjs`). The secret stays in the Netlify/Vercel environment and never reaches the browser. The GitHub Pages mirror borrows the Netlify or Vercel endpoint. Set either `CF_TURN_KEY_ID` + `CF_TURN_KEY_TOKEN` (Cloudflare Realtime TURN, 1,000 GB free) or `METERED_APP` + `METERED_API_KEY` (Metered, 20 GB/month free) on both hosts. `diag.html` shows which relays work on your network.
 
 ### Mirrors and fallback
 

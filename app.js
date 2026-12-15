@@ -86,12 +86,42 @@
   // Đường nào nối được trước thì dùng đường đó; dữ liệu sau đó đi thẳng giữa hai máy.
   // Mã phòng không phụ thuộc tên miền, nên hai máy mở hai bản (Netlify, Vercel, GitHub Pages) vẫn nối được.
   const APP_ID = 'keoqua-phuoc-v1';
-  // Máy chủ STUN/TURN: TURN giúp hai máy nối được khi mạng (4G, Wi‑Fi công cộng) chặn kết nối thẳng.
-  const ICE = [
+  // Máy chủ STUN/TURN. TURN là máy chủ chuyển tiếp, giúp hai máy nối được khi mạng (4G, Wi‑Fi chặn
+  // máy với máy) không cho nối thẳng. Máy chủ TURN công cộng miễn phí không đáng tin, nên app lấy
+  // tài khoản TURN tạm thời từ hàm /api/turn (Cloudflare hoặc Metered, cài trong biến môi trường).
+  const BASE_ICE = [
     { urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] },
     { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
-    { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' },
   ];
+  let ICE = BASE_ICE.slice(), turnSource = null;
+  const TURN_APIS = (() => {
+    const list = [];
+    if (/\.(netlify|vercel)\.app$/.test(location.hostname)) list.push(location.origin + '/api/turn');
+    for (const u of ['https://keoqua.netlify.app/api/turn', 'https://keoqua.vercel.app/api/turn']) if (!list.includes(u)) list.push(u);
+    return list;
+  })();
+  async function loadTurn() {
+    try {
+      const c = JSON.parse(sessionStorage.getItem('keoqua-turn') || 'null');
+      if (c && c.exp > Date.now()) { ICE = BASE_ICE.concat(c.iceServers); turnSource = c.source; return; }
+    } catch (_) {}
+    for (const url of TURN_APIS) {
+      try {
+        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
+        const r = await fetch(url, { signal: ctl.signal, cache: 'no-store' }); clearTimeout(t);
+        if (!r.ok) continue;
+        const j = await r.json();
+        if (!Array.isArray(j.iceServers) || !j.iceServers.length) continue;
+        ICE = BASE_ICE.concat(j.iceServers); turnSource = j.source || 'turn';
+        try { sessionStorage.setItem('keoqua-turn', JSON.stringify({ iceServers: j.iceServers, source: turnSource, exp: Date.now() + 3 * 3600e3 })); } catch (_) {}
+        return;
+      } catch (_) {}
+    }
+  }
+  const turnReady = loadTurn();
+  window.__keoquaIce = () => ({ source: turnSource, ice: ICE });
+  // Chờ lấy TURN tối đa 4 giây rồi mới mở phòng, để cả hai máy cùng có máy chủ chuyển tiếp.
+  const waitTurn = () => Promise.race([turnReady, new Promise(r => setTimeout(r, 4000))]);
   // Trạng thái từng đường bắt tay, hiện cho người dùng thấy đang kẹt ở đâu.
   const sig = { peerjs: 'wait', nostr: 'wait' };
   const SIG_VI = {
@@ -111,7 +141,10 @@
     sig.peerjs = sig.nostr = 'wait';
   }
 
-  function sigText() { return `PeerJS: ${SIG_VI[sig.peerjs]} · Nostr: ${SIG_VI[sig.nostr]}`; }
+  function sigText() {
+    const t = `PeerJS: ${SIG_VI[sig.peerjs]} · Nostr: ${SIG_VI[sig.nostr]}`;
+    return (sig.peerjs === 'ice' || sig.nostr === 'ice') && !turnSource ? t + '\nChưa có máy chủ chuyển tiếp riêng, nên hai máy khác mạng có thể không nối được. Thử cho hai máy dùng chung một Wi‑Fi.' : t;
+  }
   let lobbyBase = '';
   function lobbyWaiting(base) {
     if (base) lobbyBase = base;
@@ -223,6 +256,10 @@
     } catch (_) {}
     keepAwake(true);
     lobbyWaiting('Đang chờ máy kia vào phòng. Giữ màn hình máy này sáng.');
+    waitTurn().then(() => { if (S.code === code && S.isHost && !S.conn) openHost(code); });
+  }
+
+  function openHost(code) {
     if (typeof Peer !== 'undefined') {
       const peer = newPeer(PREFIX + code);
       S.peer = peer;
@@ -246,6 +283,10 @@
     $('#joinInput').value = code;
     keepAwake(true);
     lobbyWaiting('Đang tìm phòng ' + code);
+    waitTurn().then(() => { if (S.code === code && !S.isHost && !S.conn && !S.peer && !room) openJoin(code); });
+  }
+
+  function openJoin(code) {
     const started = Date.now();
     setTimeout(() => {
       if (S.conn || S.code !== code) return;

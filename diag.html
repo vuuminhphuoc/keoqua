@@ -26,9 +26,22 @@ const TESTS = [
   { name: 'Máy này (STUN)', policy: 'all', servers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] },
   { name: 'PeerJS TURN (UDP 3478)', policy: 'relay', servers: [{ urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }] },
   { name: 'PeerJS TURN (TCP 3478)', policy: 'relay', servers: [{ urls: ['turn:eu-0.turn.peerjs.com:3478?transport=tcp', 'turn:us-0.turn.peerjs.com:3478?transport=tcp'], username: 'peerjs', credential: 'peerjsp' }] },
-  { name: 'OpenRelay (UDP 80)', policy: 'relay', servers: [{ urls: ['turn:openrelay.metered.ca:80'], username: 'openrelayproject', credential: 'openrelayproject' }] },
-  { name: 'OpenRelay (TCP 443)', policy: 'relay', servers: [{ urls: ['turn:openrelay.metered.ca:443?transport=tcp'], username: 'openrelayproject', credential: 'openrelayproject' }] },
 ];
+const TURN_APIS = (() => {
+  const l = [];
+  if (/\.(netlify|vercel)\.app$/.test(location.hostname)) l.push(location.origin + '/api/turn');
+  for (const u of ['https://keoqua.netlify.app/api/turn', 'https://keoqua.vercel.app/api/turn']) if (!l.includes(u)) l.push(u);
+  return l;
+})();
+async function customTurn() {
+  for (const url of TURN_APIS) {
+    try {
+      const r = await fetch(url, { cache: 'no-store' });
+      if (r.ok) { const j = await r.json(); if (Array.isArray(j.iceServers) && j.iceServers.length) return j; }
+    } catch (e) {}
+  }
+  return null;
+}
 const out = document.getElementById('out');
 const log = document.getElementById('log');
 
@@ -57,15 +70,19 @@ function probe(t) {
 
 document.getElementById('go').onclick = async () => {
   out.innerHTML = ''; log.textContent = '';
-  const rows = TESTS.map(t => {
+  const tests = TESTS.slice();
+  const ct = await customTurn();
+  if (ct) tests.push({ name: 'Máy chủ chuyển tiếp riêng (' + ct.source + ')', policy: 'relay', servers: ct.iceServers });
+  else { const tr = out.insertRow(); tr.insertCell().textContent = 'Máy chủ chuyển tiếp riêng'; const c = tr.insertCell(); c.className = 'bad'; c.textContent = 'chưa cài'; }
+  const rows = tests.map(t => {
     const tr = out.insertRow();
     tr.insertCell().textContent = t.name;
     const c = tr.insertCell(); c.className = 'wait'; c.textContent = 'đang thử…';
     return c;
   });
-  const res = await Promise.all(TESTS.map(probe));
+  const res = await Promise.all(tests.map(probe));
   res.forEach((r, i) => {
-    const t = TESTS[i], c = rows[i];
+    const t = tests[i], c = rows[i];
     const keys = Object.keys(r.types);
     if (r.err) { c.className = 'bad'; c.textContent = 'lỗi: ' + r.err; return; }
     if (t.policy === 'relay') {
