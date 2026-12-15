@@ -250,7 +250,7 @@
     setTimeout(() => {
       if (S.conn || S.code !== code) return;
       lobbyStatus(`Chưa nối được phòng ${code}.\n${sigText()}\nMáy tạo phòng cần mở sẵn mã ${code} và giữ màn hình sáng. Bấm Vào phòng để thử lại.`, 'err');
-    }, 30000);
+    }, 60000);
     if (typeof Peer !== 'undefined') {
       const peer = newPeer();
       S.peer = peer;
@@ -266,7 +266,7 @@
         if (err.type === 'peer-unavailable') {
           // Phòng chưa có (máy kia chưa tạo xong, hoặc vừa mất mạng): thử lại vài lần.
           setSig('peerjs', 'noroom');
-          if (Date.now() - started < 30000) { clearTimeout(pjRetry); pjRetry = setTimeout(dial, 2500); }
+          if (Date.now() - started < 60000) { clearTimeout(pjRetry); pjRetry = setTimeout(dial, 2500); }
           return;
         }
         if (['network', 'server-error', 'socket-error', 'socket-closed', 'browser-incompatible'].includes(err.type)) setSig('peerjs', 'fail');
